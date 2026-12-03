@@ -1332,8 +1332,7 @@ class ArchiveService:
                     hls_fallback_host=str(player_info.get("host") or camera.server),
                     hls_fallback_method=str(player_info.get("method") or "player playlist"),
                     hls_fallback_hosts=player_hosts,
-            hls_fallback_media_start=float(player_info.get("media_start") or 0.0) if player_info else 0.0,
-                    hls_fallback_media_start=float(player_info.get("media_start") or 0.0),
+                    hls_fallback_media_start=float(player_info.get("media_start") or 0.0) if player_info else 0.0,
                 )
         else:
             plan = []
@@ -1411,6 +1410,7 @@ class ArchiveService:
             hls_fallback_host=str(player_info.get("host") or "") if player_info else "",
             hls_fallback_method=str(player_info.get("method") or "") if player_info else "",
             hls_fallback_hosts=player_hosts,
+            hls_fallback_media_start=float(player_info.get("media_start") or 0.0) if player_info else 0.0,
         )
 
     @staticmethod
