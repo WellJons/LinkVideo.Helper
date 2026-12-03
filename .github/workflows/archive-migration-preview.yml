@@ -1,0 +1,44 @@
+name: Archive Migration Fix - Private Preview
+on:
+  push:
+    branches:
+      - fix/archive-hls-duration-legacy-nimble-20261203
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: archive-migration-fix-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.24.x'
+          cache-dependency-path: |
+            installer_next/go.mod
+            patcher/go.mod
+            silent_updater/go.mod
+      - name: Verify and build Windows preview without publishing
+        shell: pwsh
+        run: ./scripts/verify_release.ps1
+      - name: Upload test installer and verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: LinkVideo.Helper_Archive_Fix_PR44_Test
+          path: |
+            release_candidate/LinkVideo.Helper_Setup_*_RC.exe
+            release_candidate/verification.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
