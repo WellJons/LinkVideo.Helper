@@ -49,9 +49,12 @@ assert '($lastDay > 0)' in aging  # compact LV2 uses whole days
 assert 'disabled=yes' in aging
 assert '(($state = "Q") || ($state = "R"))' in restore
 assert 'disabled=no' in restore
-assert 'login failure for user ' in restore
+assert ' authentication failed' in restore, "AutoRestore must recognize PPP failures"
+assert 'login failure for user ' not in restore, "RouterOS admin login must never wake PPP"
 assert auto_mod.LV_LOG_ACTION.isalnum()
-assert f'buffer="{auto_mod.LV_LOG_ACTION}"' in restore
+assert f'$buffer = "{auto_mod.LV_LOG_ACTION}"' in restore
+assert '$buffer = "memory"' in restore
+assert '[:find $topics "ppp"]' in restore
 
 
 class FakeAPI:
