@@ -28,7 +28,7 @@ class ArchiveService(_CoreArchiveService):
         key = f"archive/legacy_nimble/{str(camera_id or '').strip().lower()}"
         raw = str(self.settings.value(key, "", str) or "").strip()
         host = self.b2o.normalize_vcore_host(raw)
-        if re.fullmatch(r"[a-z0-9][a-z0-9.-]*\\.video\\.goodline\\.info", host):
+        if re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.video\.goodline\.info", host):
             return [host]
         return []
 
@@ -42,7 +42,7 @@ class ArchiveService(_CoreArchiveService):
         if not host:
             self.settings.remove(key)
             return ""
-        if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*\\.video\\.goodline\\.info", host):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.video\.goodline\.info", host):
             raise ValueError("Введите DNS-имя старого Nimble в зоне video.goodline.info, без порта или пути.")
         self.settings.setValue(key, host)
         return host
