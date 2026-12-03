@@ -75,24 +75,23 @@ class ArchiveService(_CoreArchiveService):
                 if cancel_event is not None and cancel_event.is_set():
                     return
                 try:
-                    info, errors = self._probe_hls_host(host, camera, start_ts, end_ts, socket_timeout)
-                    # After a camera migrates to MediaMTX, old Nimble can still
-                    # expose DVR intervals through its legacy management API
-                    # even when the new player's HLS playlist is empty.
-                    # Probe only explicitly known historical hosts; never
-                    # sweep arbitrary server ports.
+                    # Fast historical Nimble API first: HLS on a retired
+                    # server may hang long enough to exhaust the deadline.
+                    # Never probe management ports on arbitrary B2O hosts.
+                    info = None
+                    errors: list[str] = []
                     if host in (legacy_hosts or set()):
                         old_slices = self._probe_host_fast(
                             host, camera, start_ts, end_ts, "legacy-nimble"
                         )
                         if old_slices:
-                            if info:
-                                info = dict(info)
-                                info["slices"] = list(info.get("slices") or []) + old_slices
-                            else:
-                                info = {"host": host, "hosts": [host],
-                                        "slices": old_slices,
-                                        "method": "Nimble DVR timeline"}
+                            info = {"host": host, "hosts": [host],
+                                    "slices": old_slices,
+                                    "method": "Nimble DVR timeline"}
+                    if info is None:
+                        info, errors = self._probe_hls_host(
+                            host, camera, start_ts, end_ts, socket_timeout
+                        )
                     completed.put((host, info, list(errors or []), None))
                 except BaseException as exc:
                     completed.put((host, None, [], exc))
