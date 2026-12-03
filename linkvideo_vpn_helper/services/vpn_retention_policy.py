@@ -23,7 +23,7 @@ from linkvideo_vpn_helper.mikrotik.api_ssl_client import RouterOSAPIClient
 from linkvideo_vpn_helper.services.app_logging import event, error
 
 
-RETENTION_VERSION = "2.1.2"
+RETENTION_VERSION = "2.1.3"
 LV_MARKER = "|LV2|"
 LEGACY_LV_MARKER = "|LV1|"
 DAY_NS = 86_400_000_000_000
@@ -314,9 +314,9 @@ def restore_script_source() -> str:
                 :local p [:find $msg $userToken]
                 :local e [:find $msg $failureToken]
                 :if (($p != nil) && ($e != nil)) do={
-                    :local from ($p + [:len $userToken])
-                    :if ($e > $from) do={
-                        :local u [:pick $msg $from $e]
+                    :local nameStart ($p + [:len $userToken])
+                    :if ($e > $nameStart) do={
+                        :local u [:pick $msg $nameStart $e]
                         :foreach sid in=[/ppp secret find where name=$u] do={
                             :local c [/ppp secret get $sid comment]
                             :local mp [:find $c "|LV2|"]
@@ -770,6 +770,6 @@ def install_retention_policy() -> None:
     event(
         "LV",
         "Retention policy готов",
-        "LV2.1.2 · 30д сон · 90д карантин · 365д удаление · never-active 30д · независимо от Google Sheets",
+        "LV2.1.3 · 30д сон · 90д карантин · 365д удаление · never-active 30д · независимо от Google Sheets",
     )
     _INSTALLED = True
