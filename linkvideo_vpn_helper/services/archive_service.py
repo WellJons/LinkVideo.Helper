@@ -217,8 +217,7 @@ class ArchiveService(_CoreArchiveService):
                     hls_fallback_host=str(player_info.get("host") or camera.server),
                     hls_fallback_method=str(player_info.get("method") or "player playlist"),
                     hls_fallback_hosts=player_hosts,
-            hls_fallback_media_start=float(player_info.get("media_start") or 0.0) if player_info else 0.0,
-                    hls_fallback_media_start=float(player_info.get("media_start") or 0.0),
+                    hls_fallback_media_start=float(player_info.get("media_start") or 0.0) if player_info else 0.0,
                 )
         else:
             # The player sometimes omits media while Nimble still exposes
@@ -325,6 +324,7 @@ class ArchiveService(_CoreArchiveService):
             hls_fallback_host=str(player_info.get("host") or "") if player_info else "",
             hls_fallback_method=str(player_info.get("method") or "") if player_info else "",
             hls_fallback_hosts=player_hosts,
+            hls_fallback_media_start=float(player_info.get("media_start") or 0.0) if player_info else 0.0,
         )
 
     def _deep_search_missing(
