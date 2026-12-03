@@ -165,36 +165,50 @@ def aging_script_source_v3(version: str, sleep_days: int, quarantine_days: int, 
 
 
 def restore_script_source_v3(version: str) -> str:
-    # Restore is restricted to users marked Q/R by LV, never M (manual).
-    # A failed authentication attempt alone cannot prove knowledge of the
-    # correct PPP password. Treat this as a deliberate opt-in policy if
-    # LV-Aging is enabled; it is NOT cryptographic authentication.
+    # Automatic re-enabling is restricted to *LV-managed* Q/R secrets, never
+    # manually disabled M accounts. The failed PPP login is only a signal to
+    # re-open authentication, not proof of a valid password. The client must
+    # still reconnect and authenticate with its real PPP credentials.
+    #
+    # RouterOS PPP logs use: "user <login> authentication failed".
+    # "login failure for user ..." belongs to RouterOS administrator login
+    # failures (ssh/winbox) and must NEVER enable PPP secrets.
+    #
+    # Custom memory logging action LVAuth and the system memory fallback are
+    # both supported. Check topics to reject system login failures.
     return (
         f"# LinkVideo.Helper LV Automation {version}\n"
         + r''':local dayNs 86400000000000
 :local nowDay [:tonum ([:tonsec [:timestamp]] / $dayNs)]
-:local token "login failure for user "
-:foreach logId in=[/log find where buffer="LVAuth"] do={
-    :local message [/log get $logId message]
-    :local pos [:find $message $token]
-    :if ($pos != nil) do={
-        :local rest [:pick $message ($pos + [:len $token]) [:len $message]]
-        :local endOfLogin [:find $rest " from "]
-        :if ($endOfLogin != nil) do={
-            :local login [:pick $rest 0 $endOfLogin]
-            :foreach sid in=[/ppp secret find where name=$login] do={
-                :local c [/ppp secret get $sid comment]
+:local userToken "user "
+:local failedToken " authentication failed"
+:foreach logId in=[/log find] do={
+    :local buffer [/log get $logId buffer]
+    :if (($buffer = "LVAuth") || ($buffer = "memory")) do={
+        :local topics [/log get $logId topics]
+        :if (([:find $topics "ppp"] != nil) || ([:find $topics "l2tp"] != nil)) do={
+            :local message [/log get $logId message]
+            :local pos [:find $message $userToken]
+            :local failure [:find $message $failedToken]
+            :if (($pos != nil) && ($failure != nil)) do={
+                :local nameStart ($pos + [:len $userToken])
+                :if ($failure > $nameStart) do={
+                    :local login [:pick $message $nameStart $failure]
+                    :foreach sid in=[/ppp secret find where name=$login] do={
+                        :local c [/ppp secret get $sid comment]
 '''
         + META_READ
         + r'''
-                :if ((($state = "Q") || ($state = "R")) && ([/ppp secret get $sid disabled] = true)) do={
-                    :local desired "A"
-                    :set lastDay $nowDay
-                    :local compact ("|LV2|s=A|l=" . $lastDay . "|")
-                    :local updated $compact
-                    :if ([:len $base] > 0) do={ :set updated ($base . " " . $compact) }
-                    /ppp secret set $sid disabled=no comment=$updated
-                    :log info ("LV AutoRestore: " . $login . " enabled after L2TP login attempt")
+                        :if ((($state = "Q") || ($state = "R")) && ([/ppp secret get $sid disabled] = true)) do={
+                            :local desired "A"
+                            :set lastDay $nowDay
+                            :local compact ("|LV2|s=A|l=" . $lastDay . "|")
+                            :local updated $compact
+                            :if ([:len $base] > 0) do={ :set updated ($base . " " . $compact) }
+                            /ppp secret set $sid disabled=no comment=$updated
+                            :log info ("LV AutoRestore: " . $login . " enabled after PPP auth attempt")
+                        }
+                    }
                 }
             }
         }
