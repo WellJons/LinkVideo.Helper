@@ -90,6 +90,7 @@ class ArchiveDiscovery:
     hls_fallback_host: str = ""
     hls_fallback_method: str = ""
     hls_fallback_hosts: list[str] = field(default_factory=list)
+    hls_fallback_media_start: float = 0.0  # absolute HLS media start for precise requested clipping
 
     @property
     def requested_duration(self) -> float:
@@ -1099,12 +1100,13 @@ class ArchiveService:
                     duration = sum(segment["duration"] for segment in overlaps)
                     if overlaps and (selection is None or
                                      duration > selection[0] + 0.01):
-                        selection = (duration, candidate_url, candidate_method, overlaps)
+                        selection = (duration, candidate_url, candidate_method, overlaps,
+                                     float(parsed[0]["start"]))
                 if selection is None:
                     errors.append(f"{clean}: нет HLS-сегментов за выбранный период "
                                   f"для {app}/{stream}")
                     continue
-                _, selected_url, method, segments = selection
+                _, selected_url, method, segments, media_start = selection
                 slices = self._slices_from_hls_segments(segments, app, stream, camera.signature, "player")
                 hosts_count: dict[str, int] = {}
                 for seg in segments:
@@ -1135,6 +1137,7 @@ class ArchiveService:
                     "segments": len(segments),
                     "duration": min(float(end_ts - start_ts), float(total)),
                     "method": method,
+                    "media_start": media_start,
                     "slices": slices,
                 }, errors
             except Exception as exc:
@@ -1329,6 +1332,8 @@ class ArchiveService:
                     hls_fallback_host=str(player_info.get("host") or camera.server),
                     hls_fallback_method=str(player_info.get("method") or "player playlist"),
                     hls_fallback_hosts=player_hosts,
+            hls_fallback_media_start=float(player_info.get("media_start") or 0.0) if player_info else 0.0,
+                    hls_fallback_media_start=float(player_info.get("media_start") or 0.0),
                 )
         else:
             plan = []
