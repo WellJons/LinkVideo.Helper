@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QDateTime, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
-    QBoxLayout, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QBoxLayout, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QInputDialog,
     QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -91,6 +91,13 @@ class ArchiveDownloadPage(QWidget):
         self.camera.returnPressed.connect(self._find)
         camera_row.addWidget(camera_label)
         camera_row.addWidget(self.camera, 1)
+        self.btn_legacy_nimble = QPushButton("Старый Nimble…")
+        self.btn_legacy_nimble.setToolTip(
+            "Если камера переехала на MediaMTX, укажите её предыдущий "
+            "Nimble-сервер для поиска старых записей."
+        )
+        self.btn_legacy_nimble.clicked.connect(self._configure_legacy_nimble)
+        camera_row.addWidget(self.btn_legacy_nimble)
         params.addLayout(camera_row)
 
         self.auth_row_widget = QWidget()
@@ -392,6 +399,39 @@ class ArchiveDownloadPage(QWidget):
             self.extra_clusters.clear_selection()
             self.operator.setCurrent(str(detected))
 
+    def _configure_legacy_nimble(self):
+        camera_id = self.camera.text().strip()
+        if not camera_id:
+            self.task.show()
+            self.task.warning("Укажите камеру", "Сначала введите ID камеры.")
+            return
+        try:
+            operator = self.service.b2o.resolve_operator_id(camera_id, self._operator_id())
+            _, label = self.service.b2o.normalize_camera_id(camera_id, operator)
+            old_hosts = self.service.legacy_hosts_for_camera(label)
+            previous = old_hosts[0] if old_hosts else ""
+            host, ok = QInputDialog.getText(
+                self, "Старый Nimble",
+                "Предыдущий сервер камеры (DNS-имя).\\n"
+                "Пустое поле удаляет сохранённый адрес:",
+                QLineEdit.EchoMode.Normal, previous,
+            )
+            if not ok:
+                return
+            saved = self.service.set_legacy_host_for_camera(label, host.strip())
+            self.discovery = None
+            self.btn_download.setEnabled(False)
+            self.task.show()
+            if saved:
+                self.task.done("Старый Nimble сохранён",
+                               f"{saved}. Нажмите «Найти архив» для проверки записей.")
+            else:
+                self.task.done("Адрес старого Nimble удалён", "Можно повторить поиск.")
+            self.btn_legacy_nimble.setText("Старый Nimble ✓" if saved else "Старый Nimble…")
+        except Exception as exc:
+            self.task.show()
+            self.task.error("Не удалось сохранить сервер", str(exc))
+
     def _find(self):
         camera_id = self.camera.text().strip()
         if not camera_id:
@@ -403,6 +443,14 @@ class ArchiveDownloadPage(QWidget):
             self._authorize()
             return
         operator = self.service.b2o.resolve_operator_id(camera_id, self._operator_id())
+        try:
+            _, label = self.service.b2o.normalize_camera_id(camera_id, operator)
+            self.btn_legacy_nimble.setText(
+                "Старый Nimble ✓" if self.service.legacy_hosts_for_camera(label)
+                else "Старый Nimble…"
+            )
+        except ValueError:
+            pass
         if operator in (241, 1721, 1741):
             self.operator.setCurrent(str(operator))
             self.settings.setValue("archive/operator_id", str(operator))
