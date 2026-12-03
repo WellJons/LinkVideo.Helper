@@ -275,10 +275,80 @@ def aging_script_source() -> str:
 
 
 def restore_script_source() -> str:
-    token = "login failure for user "
-    return f'''# LinkVideo.Helper LV Automation {RETENTION_VERSION}\n:local token "{token}"\n:global LVAuthLastEvent\n:local latestId ""\n# Use the dedicated LVAuth buffer on existing servers. A new RouterOS which\n# rejects the custom logging action uses its standard memory buffer instead.\n:local lvBuffer "LVAuth"\n:if ([:len [/system logging action find where name="LVAuth"]] = 0) do={{ :set lvBuffer "memory" }}
-:if ([:len [/system logging find where action="LVAuth"]] = 0) do={{ :set lvBuffer "memory" }}\n:foreach lid in=[/log find where buffer=$lvBuffer] do={{\n    :local msg [/log get $lid message]\n    :if ([:find $msg $token] != nil) do={{ :set latestId $lid }}\n}}\n:if ([:typeof $LVAuthLastEvent] = "nothing") do={{\n    :set LVAuthLastEvent ""\n    :if ([:len $latestId] > 0) do={{\n        :local oldMsg [/log get $latestId message]\n        :local oldTime [/log get $latestId time]\n        :set LVAuthLastEvent ($oldTime . "|" . $oldMsg)\n    }}\n}} else={{\n    :if ([:len $latestId] > 0) do={{\n        :local msg [/log get $latestId message]\n        :local stamp [/log get $latestId time]\n        :local sig ($stamp . "|" . $msg)\n        :if ($sig != $LVAuthLastEvent) do={{\n            :set LVAuthLastEvent $sig\n            :local p [:find $msg $token]\n            :if ($p != nil) do={{\n                :local rest [:pick $msg ($p + [:len $token]) [:len $msg]]\n                :local e [:find $rest " from "]\n                :if ($e != nil) do={{\n                    :local u [:pick $rest 0 $e]\n                    :foreach sid in=[/ppp secret find where name=$u] do={{\n                        :local c [/ppp secret get $sid comment]\n                        :local mp [:find $c "{LV_MARKER}"]\n                        :if ($mp != nil) do={{\n                            :local base [:pick $c 0 $mp]\n                            :local tail [:pick $c $mp [:len $c]]\n                            :local state "U"\n                            :local last 0\n                            :local created 0\n                            :local sp [:find $tail "|s="]\n                            :if ($sp != nil) do={{ :local x [:pick $tail ($sp + 3) [:len $tail]]; :local z [:find $x "|"]; :if ($z != nil) do={{ :set state [:pick $x 0 $z] }} }}\n                            :local lp [:find $tail "|l="]\n                            :if ($lp != nil) do={{ :local x [:pick $tail ($lp + 3) [:len $tail]]; :local z [:find $x "|"]; :if ($z != nil) do={{ :set last [:tonum [:pick $x 0 $z]] }} }}\n                            :local cp [:find $tail "|c="]\n                            :if ($cp != nil) do={{ :local x [:pick $tail ($cp + 3) [:len $tail]]; :local z [:find $x "|"]; :if ($z != nil) do={{ :set created [:tonum [:pick $x 0 $z]] }} }}\n                            :local disabled [/ppp secret get $sid disabled]\n                            :if (($state = "Q") && ($disabled = true)) do={{\n                                /ppp secret enable $sid\n                                /ppp secret set $sid comment=($base . "{LV_MARKER}s=A|l=" . $last . "|c=" . $created . "|r=r|")\n                                :log info ("LV RESTORE user=" . $u . " reason=quarantine_login")\n                            }}\n                        }}\n                    }}\n                }}\n            }}\n        }}\n    }}\n}}'''
+    """Router-side recovery of LV Q secrets on *new* PPP failures.
 
+    RouterOS authenticates the client only after re-enabling the PPP secret.
+    A failure is an untrusted wake signal, not proof of correct credentials:
+    only LV-authored Q states may be restored, never manually disabled M.
+    Process every new event, not just the most recent event per minute.
+    """
+    return "# LinkVideo.Helper LV Automation " + RETENTION_VERSION + "\n" + r'''
+:global LVAuthLastEvent
+:local firstRun false
+:if ([:typeof $LVAuthLastEvent] = "nothing") do={
+    :set firstRun true
+    :set LVAuthLastEvent ""
+}
+# LVAuth is a dedicated custom memory buffer. RouterOS builds that reject a
+# custom logging action use the standard memory buffer instead.
+:local lvBuffer "LVAuth"
+:if ([:len [/system logging action find where name="LVAuth"]] = 0) do={ :set lvBuffer "memory" }
+:if ([:len [/system logging find where action="LVAuth"]] = 0) do={ :set lvBuffer "memory" }
+:local afterCursor ([:len $LVAuthLastEvent] = 0)
+:local newest ""
+:local userToken "user "
+:local failureToken " authentication failed"
+:foreach lid in=[/log find where buffer=$lvBuffer] do={
+    :local msg [/log get $lid message]
+    :local topics [/log get $lid topics]
+    :local stamp [/log get $lid time]
+    :local signature ($stamp . "|" . $topics . "|" . $msg)
+    :set newest $signature
+    :if ($signature = $LVAuthLastEvent) do={
+        :set afterCursor true
+    } else={
+        :if (($afterCursor = true) && ($firstRun = false)) do={
+            # RouterOS administrator login failures are system events.
+            # Never react to ssh/winbox login failures or arbitrary messages.
+            :if (([:find $topics "ppp"] != nil) || ([:find $topics "l2tp"] != nil)) do={
+                :local p [:find $msg $userToken]
+                :local e [:find $msg $failureToken]
+                :if (($p != nil) && ($e != nil)) do={
+                    :local from ($p + [:len $userToken])
+                    :if ($e > $from) do={
+                        :local u [:pick $msg $from $e]
+                        :foreach sid in=[/ppp secret find where name=$u] do={
+                            :local c [/ppp secret get $sid comment]
+                            :local mp [:find $c "|LV2|"]
+                            :if ($mp != nil) do={
+                                :local base [:pick $c 0 $mp]
+                                :local tail [:pick $c $mp [:len $c]]
+                                :local state "U"
+                                :local last 0
+                                :local created 0
+                                :local sp [:find $tail "|s="]
+                                :if ($sp != nil) do={ :local x [:pick $tail ($sp + 3) [:len $tail]]; :local z [:find $x "|"]; :if ($z != nil) do={ :set state [:pick $x 0 $z] } }
+                                :local lp [:find $tail "|l="]
+                                :if ($lp != nil) do={ :local x [:pick $tail ($lp + 3) [:len $tail]]; :local z [:find $x "|"]; :if ($z != nil) do={ :set last [:tonum [:pick $x 0 $z]] } }
+                                :local cp [:find $tail "|c="]
+                                :if ($cp != nil) do={ :local x [:pick $tail ($cp + 3) [:len $tail]]; :local z [:find $x "|"]; :if ($z != nil) do={ :set created [:tonum [:pick $x 0 $z]] } }
+                                :if (($state = "Q") && ([/ppp secret get $sid disabled] = true)) do={
+                                    /ppp secret enable $sid
+                                    /ppp secret set $sid comment=($base . "|LV2|s=A|l=" . $last . "|c=" . $created . "|r=r|")
+                                    :log info ("LV RESTORE user=" . $u . " reason=quarantine_ppp_attempt")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+# On first installation or after memory-buffer rotation, establish a new
+# cursor without replaying stale failures. A fresh client retry is required.
+:if ([:len $newest] > 0) do={ :set LVAuthLastEvent $newest }
+'''
 
 def _bool(value) -> bool:
     return str(value or "no").strip().lower() in {"yes", "true", "1", "on", "enabled", "disabled"}
