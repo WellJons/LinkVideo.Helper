@@ -238,7 +238,7 @@ class VPNAutomationService:
 
         self._upsert_named(api, "/system/logging/action", LV_LOG_ACTION, {
             "target": "memory",
-            "memory-lines": "300",
+            "memory-lines": "1000",
             "memory-stop-on-full": "no",
         })
         self._upsert_logging_rule(api, LV_LOG_PREFIX_PPP, "ppp", enabled=not was_paused)
