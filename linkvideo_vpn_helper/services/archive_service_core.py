@@ -1165,6 +1165,12 @@ class ArchiveService:
         # Сначала наиболее вероятные варианты. На неизвестных хостах не делаем
         # четыре длинных попытки по 15 секунд.
         candidates = self._stream_candidates(camera.stream_name, camera.raw)[:2]
+        if source == "legacy-nimble":
+            # A MediaMTX migration can change main_stream_name while the
+            # historical Nimble still uses the canonical camera identifier.
+            # Try both naming conventions; do not assume the new path matches.
+            old_names = self._stream_candidates(camera.label, {})[:2]
+            candidates = list(dict.fromkeys(old_names + candidates))[:4]
         for app, stream in candidates:
             url = f"http://{clean}:8086/manage/dvr_status/{app}/{stream}?timeline=true"
             try:
