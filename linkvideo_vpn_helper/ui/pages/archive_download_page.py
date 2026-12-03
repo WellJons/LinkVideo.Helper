@@ -449,8 +449,10 @@ class ArchiveDownloadPage(QWidget):
                 "Старый Nimble ✓" if self.service.legacy_hosts_for_camera(label)
                 else "Старый Nimble…"
             )
-        except ValueError:
-            pass
+        except ValueError as exc:
+            self.task.show()
+            self.task.warning("Неверный ID камеры", str(exc))
+            return
         if operator in (241, 1721, 1741):
             self.operator.setCurrent(str(operator))
             self.settings.setValue("archive/operator_id", str(operator))
