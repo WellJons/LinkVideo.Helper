@@ -1,0 +1,52 @@
+name: Private VPN AutoRestore 2.1.3 QA (installer not published)
+
+on:
+  push:
+    branches:
+      - fix/vpn-autorestore-ppp-log-20261203
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-vpn-autorestore-qa
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Set up Go 1.24
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.24.x'
+          cache-dependency-path: |
+            installer_next/go.mod
+            patcher/go.mod
+            silent_updater/go.mod
+
+      - name: Full release verification on Windows
+        shell: pwsh
+        run: ./scripts/verify_release.ps1
+
+      # Test only; no GitHub Release, stable manifest or auto-update.
+      - name: Upload private canary installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: LinkVideo.Helper_VPN_AutoRestore_2.1.3_PRIVATE_QA
+          path: |
+            release_candidate/LinkVideo.Helper_Setup_3.0.28_RC.exe
+            release_candidate/verification.json
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
