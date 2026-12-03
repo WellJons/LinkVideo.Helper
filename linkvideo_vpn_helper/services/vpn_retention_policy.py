@@ -303,8 +303,9 @@ def restore_script_source() -> str:
     :local topics [/log get $lid topics]
     :local stamp [/log get $lid time]
     :local signature ($stamp . "|" . $topics . "|" . $msg)
+    :local legacySignature ($stamp . "|" . $msg)
     :set newest $signature
-    :if ($signature = $LVAuthLastEvent) do={
+    :if (($signature = $LVAuthLastEvent) || ($legacySignature = $LVAuthLastEvent)) do={
         :set afterCursor true
     } else={
         :if (($afterCursor = true) && ($firstRun = false)) do={
