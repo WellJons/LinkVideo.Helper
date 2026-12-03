@@ -276,6 +276,10 @@ class ArchiveService(_CoreArchiveService):
                 cancel_event=cancel_event,
                 thread_prefix="archive-reserve-player",
                 stop_when=reserve_covers_interval,
+                # Explicit archive-transfer hosts are trusted B2O history.
+                # If HLS moved away, their old Nimble DVR endpoint can still
+                # expose footage for the requested pre-migration dates.
+                legacy_hosts=set(reserve_hosts) - {camera.server},
             )
             for host, info, probe_errors in reserve_results:
                 if host not in checked:
