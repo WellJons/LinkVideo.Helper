@@ -105,4 +105,25 @@ assert len(results) == 1 and results[0][1] is not None, results
 assert results[0][1]["slices"][0].source == "legacy-nimble", results
 assert calls == [("timeline", old)], calls
 
+# The previous Nimble stream can have a different name from MediaMTX.
+# In that case the canonical camera label is tried first on the old host.
+legacy_camera = ArchiveCamera(
+    camera.camera_id, camera.label, camera.server, "mtx_new_name",
+    camera.signature, 7, {},
+)
+seen_urls = []
+def old_timeline(url, timeout):
+    seen_urls.append(url)
+    if "/main/linkvideo_304185?" in url:
+        return ('{"segments":[{"start":%s,"end":%s}]}' %
+                (requested_start, requested_start + 60))
+    raise ConnectionError("No timeline")
+with patch.object(srv, "_http_text", side_effect=old_timeline):
+    slices = ArchiveService._probe_host_fast(
+        srv, old, legacy_camera, requested_start, requested_start + 60,
+        "legacy-nimble",
+    )
+assert len(slices) == 1 and slices[0].source == "legacy-nimble", slices
+assert any("/main/linkvideo_304185?" in url for url in seen_urls), seen_urls
+
 print("ARCHIVE MIGRATION AND HLS CLIPPING REGRESSIONS OK")
