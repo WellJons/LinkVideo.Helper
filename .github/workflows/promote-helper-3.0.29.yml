@@ -123,6 +123,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo "dispatch_time=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_ENV"
           gh workflow run publish-public-update.yml --repo "$SOURCE_REPO" \
             --ref main -f tag="$TAG"
 
@@ -133,17 +134,17 @@ jobs:
           RUN_ID=""
           for _ in {1..35}; do
             RUN_ID="$(gh run list --repo "$SOURCE_REPO" --workflow publish-public-update.yml \
-              --event workflow_dispatch --json databaseId,status -L 12 \
-              --jq '.[0].databaseId' | head -n 1)"
+              --event workflow_dispatch --json databaseId,createdAt -L 25 \
+              --jq ".[] | select(.createdAt >= \"$dispatch_time\") | .databaseId" | head -n 1)"
             if [ -n "$RUN_ID" ]; then break; fi
             sleep 7
           done
           if [ -z "$RUN_ID" ]; then echo "Public updater workflow not found" >&2; exit 1; fi
           gh run watch "$RUN_ID" --repo "$SOURCE_REPO" --exit-status --interval 20
           MANIFEST="$(gh api "repos/$UPDATES_REPO/contents/update-manifest.json" --jq .content | base64 -d)"
-          python3 - <<'PY' <<< "$MANIFEST"
+          python3 - "$MANIFEST" <<'PY'
           import json, sys
-          data=json.load(sys.stdin)
+          data=json.loads(sys.argv[1])
           assert data["version"] == "3.0.29", data
           assert data["download_url"].endswith("/v3.0.29/LinkVideo.Helper_Setup.exe"), data
           assert data["mandatory"] is False, data
