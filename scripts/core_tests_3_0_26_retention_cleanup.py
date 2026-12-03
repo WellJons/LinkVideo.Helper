@@ -90,7 +90,7 @@ def sheet_row(entry: dict, *, snapshot: bool = True) -> dict:
     }
 
 
-assert policy.RETENTION_VERSION == "2.1.2"
+assert policy.RETENTION_VERSION == "2.1.3"
 assert policy.NEVER_ACTIVE_DELETE_DAYS == 30
 assert policy.SLEEP_DAYS == 30
 assert policy.QUARANTINE_DAYS == 90
