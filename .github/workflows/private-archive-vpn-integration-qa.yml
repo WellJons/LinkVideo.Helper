@@ -1,0 +1,52 @@
+name: Private Archive + VPN AutoRestore QA (not published)
+
+on:
+  push:
+    branches:
+      - test/archive-vpn-integration-20261203
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-archive-vpn-integration-qa
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact combined source
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Set up Go 1.24
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.24.x'
+          cache-dependency-path: |
+            installer_next/go.mod
+            patcher/go.mod
+            silent_updater/go.mod
+
+      - name: Full release verification on Windows
+        shell: pwsh
+        run: ./scripts/verify_release.ps1
+
+      # Test only; no GitHub Release, stable manifest or auto-update.
+      - name: Upload private combined installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: LinkVideo.Helper_ARCHIVE_VPN_PRIVATE_TEST
+          path: |
+            release_candidate/LinkVideo.Helper_Setup_3.0.28_RC.exe
+            release_candidate/verification.json
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

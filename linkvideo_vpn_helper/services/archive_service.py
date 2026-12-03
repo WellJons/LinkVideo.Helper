@@ -8,6 +8,7 @@ bounded, so a stale DVR socket can never own Helper process lifetime.
 """
 
 import queue
+import re
 import threading
 import time
 from typing import Callable
@@ -22,6 +23,30 @@ class ArchiveService(_CoreArchiveService):
     DEEP_FALLBACK_DEADLINE_SECONDS = 14.0
     RESERVE_FALLBACK_DEADLINE_SECONDS = 9.0
 
+    def legacy_hosts_for_camera(self, camera_id: str) -> list[str]:
+        """Previously configured Nimble host, scoped to this camera only."""
+        key = f"archive/legacy_nimble/{str(camera_id or '').strip().lower()}"
+        raw = str(self.settings.value(key, "", str) or "").strip()
+        host = self.b2o.normalize_vcore_host(raw)
+        if re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.video\.goodline\.info", host):
+            return [host]
+        return []
+
+    def set_legacy_host_for_camera(self, camera_id: str, host: str) -> str:
+        """Save an explicit legacy Nimble source without guessing current DVR."""
+        camera_id = str(camera_id or "").strip().lower()
+        if not camera_id:
+            raise ValueError("Укажите ID камеры до настройки старого сервера.")
+        key = f"archive/legacy_nimble/{camera_id}"
+        host = self.b2o.normalize_vcore_host(host)
+        if not host:
+            self.settings.remove(key)
+            return ""
+        if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.video\.goodline\.info", host):
+            raise ValueError("Введите DNS-имя старого Nimble в зоне video.goodline.info, без порта или пути.")
+        self.settings.setValue(key, host)
+        return host
+
     def _probe_hosts_daemon(
         self,
         hosts: list[str],
@@ -35,6 +60,7 @@ class ArchiveService(_CoreArchiveService):
         cancel_event=None,
         thread_prefix: str = "archive-probe",
         stop_when=None,
+        legacy_hosts: set[str] | None = None,
     ) -> tuple[list[tuple[str, dict | None, list[str]]], list[str]]:
         """Probe HLS hosts with daemon workers and one wall-clock deadline."""
         ordered = list(dict.fromkeys(str(x).strip() for x in hosts if str(x).strip()))
@@ -49,7 +75,23 @@ class ArchiveService(_CoreArchiveService):
                 if cancel_event is not None and cancel_event.is_set():
                     return
                 try:
-                    info, errors = self._probe_hls_host(host, camera, start_ts, end_ts, socket_timeout)
+                    # Fast historical Nimble API first: HLS on a retired
+                    # server may hang long enough to exhaust the deadline.
+                    # Never probe management ports on arbitrary B2O hosts.
+                    info = None
+                    errors: list[str] = []
+                    if host in (legacy_hosts or set()):
+                        old_slices = self._probe_host_fast(
+                            host, camera, start_ts, end_ts, "legacy-nimble"
+                        )
+                        if old_slices:
+                            info = {"host": host, "hosts": [host],
+                                    "slices": old_slices,
+                                    "method": "Nimble DVR timeline"}
+                    if info is None:
+                        info, errors = self._probe_hls_host(
+                            host, camera, start_ts, end_ts, socket_timeout
+                        )
                     completed.put((host, info, list(errors or []), None))
                 except BaseException as exc:
                     completed.put((host, None, [], exc))
@@ -100,6 +142,8 @@ class ArchiveService(_CoreArchiveService):
                 result.append(clean)
 
         operator_id = self.b2o.valid_operator_id(operator_id)
+        for host in self.legacy_hosts_for_camera(camera_id):
+            add(host)
         for host in self._history_hosts(camera_id):
             add(host)
 
@@ -172,6 +216,7 @@ class ArchiveService(_CoreArchiveService):
                     hls_fallback_host=str(player_info.get("host") or camera.server),
                     hls_fallback_method=str(player_info.get("method") or "player playlist"),
                     hls_fallback_hosts=player_hosts,
+                    hls_fallback_media_start=float(player_info.get("media_start") or 0.0) if player_info else 0.0,
                 )
         else:
             # The player sometimes omits media while Nimble still exposes
@@ -231,6 +276,10 @@ class ArchiveService(_CoreArchiveService):
                 cancel_event=cancel_event,
                 thread_prefix="archive-reserve-player",
                 stop_when=reserve_covers_interval,
+                # Explicit archive-transfer hosts are trusted B2O history.
+                # If HLS moved away, their old Nimble DVR endpoint can still
+                # expose footage for the requested pre-migration dates.
+                legacy_hosts=set(reserve_hosts) - {camera.server},
             )
             for host, info, probe_errors in reserve_results:
                 if host not in checked:
@@ -278,6 +327,7 @@ class ArchiveService(_CoreArchiveService):
             hls_fallback_host=str(player_info.get("host") or "") if player_info else "",
             hls_fallback_method=str(player_info.get("method") or "") if player_info else "",
             hls_fallback_hosts=player_hosts,
+            hls_fallback_media_start=float(player_info.get("media_start") or 0.0) if player_info else 0.0,
         )
 
     def _deep_search_missing(
@@ -334,6 +384,9 @@ class ArchiveService(_CoreArchiveService):
             candidate_plan = self._build_plan(slices, start_ts, end_ts)
             return bool(candidate_plan and not self._gaps(candidate_plan, start_ts, end_ts))
 
+        legacy = set(self.legacy_hosts_for_camera(camera.label))
+        legacy.update(self._history_hosts(camera.label))
+        legacy.discard(self.b2o.normalize_vcore_host(camera.server))
         results, unfinished_hosts = self._probe_hosts_daemon(
             candidates,
             camera,
@@ -345,6 +398,7 @@ class ArchiveService(_CoreArchiveService):
             cancel_event=cancel_event,
             thread_prefix="archive-player-fallback",
             stop_when=deep_covers_interval,
+            legacy_hosts=legacy,
         )
 
         found: list[ArchiveSlice] = []

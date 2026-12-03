@@ -77,7 +77,9 @@ def main() -> None:
     assert automation_module.LV_LOG_ACTION == "LVAuth"
     assert re.fullmatch(r"[A-Za-z0-9]+", automation_module.LV_LOG_ACTION)
     assert automation_core.LV_LOG_ACTION == automation_module.LV_LOG_ACTION
-    assert f'buffer="{automation_module.LV_LOG_ACTION}"' in automation_core.restore_script_source()
+    assert f'$buffer = "{automation_module.LV_LOG_ACTION}"' in automation_core.restore_script_source()
+    assert '$buffer = "memory"' in automation_core.restore_script_source()
+    assert " authentication failed" in automation_core.restore_script_source()
 
     automation_api = AutomationAPI()
     automation_module.VPNAutomationService()._ensure_components(automation_api, preserve_pause=False)

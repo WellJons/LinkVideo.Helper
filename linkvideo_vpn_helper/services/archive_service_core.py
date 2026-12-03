@@ -90,6 +90,7 @@ class ArchiveDiscovery:
     hls_fallback_host: str = ""
     hls_fallback_method: str = ""
     hls_fallback_hosts: list[str] = field(default_factory=list)
+    hls_fallback_media_start: float = 0.0  # absolute HLS media start for precise requested clipping
 
     @property
     def requested_duration(self) -> float:
@@ -1099,12 +1100,13 @@ class ArchiveService:
                     duration = sum(segment["duration"] for segment in overlaps)
                     if overlaps and (selection is None or
                                      duration > selection[0] + 0.01):
-                        selection = (duration, candidate_url, candidate_method, overlaps)
+                        selection = (duration, candidate_url, candidate_method, overlaps,
+                                     float(parsed[0]["start"]))
                 if selection is None:
                     errors.append(f"{clean}: нет HLS-сегментов за выбранный период "
                                   f"для {app}/{stream}")
                     continue
-                _, selected_url, method, segments = selection
+                _, selected_url, method, segments, media_start = selection
                 slices = self._slices_from_hls_segments(segments, app, stream, camera.signature, "player")
                 hosts_count: dict[str, int] = {}
                 for seg in segments:
@@ -1135,6 +1137,7 @@ class ArchiveService:
                     "segments": len(segments),
                     "duration": min(float(end_ts - start_ts), float(total)),
                     "method": method,
+                    "media_start": media_start,
                     "slices": slices,
                 }, errors
             except Exception as exc:
@@ -1162,6 +1165,12 @@ class ArchiveService:
         # Сначала наиболее вероятные варианты. На неизвестных хостах не делаем
         # четыре длинных попытки по 15 секунд.
         candidates = self._stream_candidates(camera.stream_name, camera.raw)[:2]
+        if source == "legacy-nimble":
+            # A MediaMTX migration can change main_stream_name while the
+            # historical Nimble still uses the canonical camera identifier.
+            # Try both naming conventions; do not assume the new path matches.
+            old_names = self._stream_candidates(camera.label, {})[:2]
+            candidates = list(dict.fromkeys(old_names + candidates))[:4]
         for app, stream in candidates:
             url = f"http://{clean}:8086/manage/dvr_status/{app}/{stream}?timeline=true"
             try:
@@ -1329,6 +1338,7 @@ class ArchiveService:
                     hls_fallback_host=str(player_info.get("host") or camera.server),
                     hls_fallback_method=str(player_info.get("method") or "player playlist"),
                     hls_fallback_hosts=player_hosts,
+                    hls_fallback_media_start=float(player_info.get("media_start") or 0.0) if player_info else 0.0,
                 )
         else:
             plan = []
@@ -1406,6 +1416,7 @@ class ArchiveService:
             hls_fallback_host=str(player_info.get("host") or "") if player_info else "",
             hls_fallback_method=str(player_info.get("method") or "") if player_info else "",
             hls_fallback_hosts=player_hosts,
+            hls_fallback_media_start=float(player_info.get("media_start") or 0.0) if player_info else 0.0,
         )
 
     @staticmethod

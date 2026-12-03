@@ -149,19 +149,41 @@ def ffmpeg_manual_args(ffmpeg: str, url: str, output: Path, template: str,
 
 def _ffmpeg_transport_args(self, ffmpeg: str, url: str, output: Path,
                            *, no_audio: bool = False,
-                           transcode_audio: bool = False) -> list[str]:
+                           transcode_audio: bool = False,
+                           clip_offset: float = 0.0,
+                           clip_duration: float | None = None) -> list[str]:
+    """Constrain HLS playback to the actual operator-selected archive window.
+
+    A playlist returned for 60 seconds can contain 80 seconds of complete
+    HLS segments. FFmpeg must not blindly remux every segment in the playlist.
+    Apply output-side seek and duration so this also works with manual argv
+    templates (no shell interpolation).
+    """
     manual = str(getattr(self, "_lv_archive_manual_command", "") or "").strip()
     if manual:
-        return ffmpeg_manual_args(ffmpeg, url, output, manual)
-    builder = ffmpeg_no_audio_args if no_audio else ffmpeg_audio_args
-    args = builder(ffmpeg, url, output, headers=_PLAYER_HEADERS)
-    if transcode_audio and not no_audio:
-        # Some DVR cameras use G.711/PCM or other audio that an MP4
-        # container cannot stream-copy. On retry preserve video copy and
-        # convert only audio to AAC instead of silently dropping sound.
-        index = args.index("-c")
-        args[index:index + 2] = ["-c:v", "copy", "-c:a", "aac", "-b:a", "128k"]
+        args = ffmpeg_manual_args(ffmpeg, url, output, manual)
+    else:
+        builder = ffmpeg_no_audio_args if no_audio else ffmpeg_audio_args
+        args = builder(ffmpeg, url, output, headers=_PLAYER_HEADERS)
+        if transcode_audio and not no_audio:
+            # Convert only incompatible G.711/PCM audio on the retry.
+            index = args.index("-c")
+            args[index:index + 2] = ["-c:v", "copy", "-c:a", "aac", "-b:a", "128k"]
+    if clip_duration is not None:
+        duration = float(clip_duration)
+        if not (0 < duration <= 31 * 86400):
+            raise ValueError("Некорректная длительность архивного фрагмента")
+        if float(clip_offset) > 0.001:
+            args[-1:-1] = ["-ss", f"{float(clip_offset):.3f}"]
+        args[-1:-1] = ["-t", f"{duration:.3f}"]
     return args
+
+
+def _hls_clip_offset(discovery) -> float:
+    """Seek from the first source-media segment, not the clipped coverage."""
+    origin = float(getattr(discovery, "hls_fallback_media_start", 0.0) or 0.0)
+    requested = float(discovery.requested_start)
+    return max(0.0, requested - origin) if origin > 0 else 0.0
 
 
 def _safe_hls_error(text: str) -> str:
@@ -580,7 +602,9 @@ def _download_with_ffmpeg_audio(self, discovery, output: Path, progress=None, ca
                         # never expose it in diagnostics or event logs.
                         url = str(discovery.hls_fallback_url)
                 return _ffmpeg_transport_args(
-                    self, ffmpeg, url, staged_output, transcode_audio=bool(attempt))
+                    self, ffmpeg, url, staged_output, transcode_audio=bool(attempt),
+                    clip_offset=_hls_clip_offset(discovery),
+                    clip_duration=discovery.requested_duration)
 
             success, detail = _ffmpeg_hls_attempts(
                 command_for_attempt, staged_output,
@@ -618,7 +642,8 @@ def _download_with_ffmpeg_audio(self, discovery, output: Path, progress=None, ca
                     )
                 success, detail = _ffmpeg_hls_attempts(
                     lambda attempt: _ffmpeg_transport_args(
-                        self, ffmpeg, url, target, transcode_audio=bool(attempt)),
+                        self, ffmpeg, url, target, transcode_audio=bool(attempt),
+                        clip_duration=sl.duration),
                     target, base_done=completed, item_duration=sl.duration,
                     total=total, progress=progress, cancel_event=cancel_event,
                 )
@@ -679,7 +704,9 @@ def _download_no_audio(self, discovery, output: Path, progress=None, cancel_even
                     except Exception:
                         url = str(discovery.hls_fallback_url)
                 return _ffmpeg_transport_args(
-                    self, ffmpeg, url, staged_output, no_audio=True)
+                    self, ffmpeg, url, staged_output, no_audio=True,
+                    clip_offset=_hls_clip_offset(discovery),
+                    clip_duration=discovery.requested_duration)
 
             success, detail = _ffmpeg_hls_attempts(
                 command_for_attempt, staged_output,
@@ -717,7 +744,8 @@ def _download_no_audio(self, discovery, output: Path, progress=None, cancel_even
                     )
                 success, detail = _ffmpeg_hls_attempts(
                     lambda _attempt: _ffmpeg_transport_args(
-                        self, ffmpeg, url, target, no_audio=True),
+                        self, ffmpeg, url, target, no_audio=True,
+                        clip_duration=sl.duration),
                     target, base_done=completed, item_duration=sl.duration,
                     total=total, progress=progress, cancel_event=cancel_event,
                 )
