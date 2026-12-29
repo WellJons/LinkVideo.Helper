@@ -10,10 +10,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 import json
 import re
+import socket
 import time
 from urllib.parse import parse_qsl, urlsplit
 from threading import Lock
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -36,31 +37,79 @@ class AgentService:
     """Camera discovery and camera settings. Only allow known agent-vcore hosts."""
 
     PORT = 19999
-    SERVERS = (
-        "agent-vcore01.video.goodline.info",
-        "agent-vcore02.video.goodline.info",
-        "agent-vcore03.video.goodline.info",
-        "agent-vcore04.video.goodline.info",
-        "agent-vcore05.video.goodline.info",
-        "agent-vcore06.video.goodline.info",
+    DOMAIN = "video.goodline.info"
+    MAX_NUMBERED_SERVER = 32
+    DISCOVERY_TTL_SECONDS = 300.0
+    KNOWN_NUMBERED_SERVERS = tuple(
+        f"agent-vcore{index:02d}.video.goodline.info" for index in range(1, 11)
+    )
+    EXTRA_SERVERS = (
         "agent-vcoreA.video.goodline.info",
         "rb-agent-vcore01.video.goodline.info",
         "rb-agent-test-vcore01.video.goodline.info",
         "b2o-vcore-agent-test.video.goodline.info",
     )
+    # Last-known inventory for a complete DNS outage. Normal searches discover
+    # numbered hosts dynamically and are not limited to this fallback list.
+    SERVERS = KNOWN_NUMBERED_SERVERS + EXTRA_SERVERS
     IMAGE_ENHANCE_PATH = "/LAPI/V1.0/Channels/0/Image/Enhance"
     VIDEO_STREAMS_PATH = "/LAPI/V1.0/Channels/1/Media/Video/Streams/DetailInfos"
     _SERIAL = re.compile(r"[A-Za-z0-9_.-]{3,96}\Z")
 
-    def __init__(self, settings=None, credentials=None, timeout: float = 3.0):
+    def __init__(self, settings=None, credentials=None, timeout: float = 3.0, *, resolver=None):
         self.settings = settings
         self.credentials = credentials
         self.timeout = float(timeout)
+        self._resolver = resolver or socket.getaddrinfo
         self._cache: dict[str, str] = {}
         self._cache_lock = Lock()
+        self._servers_lock = Lock()
+        self._servers_cache = self.SERVERS
+        self._servers_checked_at = 0.0
+
+    @classmethod
+    def _numbered_candidates(cls) -> tuple[str, ...]:
+        return tuple(
+            f"agent-vcore{index:02d}.{cls.DOMAIN}"
+            for index in range(1, cls.MAX_NUMBERED_SERVER + 1)
+        )
+
+    def _resolve_host(self, host: str) -> bool | None:
+        """True=exists, False=NXDOMAIN, None=temporary resolver failure."""
+        try:
+            self._resolver(host, self.PORT, type=socket.SOCK_STREAM)
+            return True
+        except socket.gaierror as exc:
+            if exc.errno == socket.EAI_AGAIN:
+                return None
+            return False
+        except OSError:
+            return None
+
+    def _discover_servers(self) -> tuple[str, ...]:
+        candidates = self._numbered_candidates()
+        # DNS discovery is bounded and concurrent; nonexistent numbers never
+        # turn into HTTP requests or false per-server search failures.
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            states = tuple(pool.map(self._resolve_host, candidates))
+        previous = set(self._servers_cache)
+        numbered = tuple(
+            host for host, state in zip(candidates, states)
+            if state is True or (state is None and host in previous)
+        )
+        return numbered + self.EXTRA_SERVERS
 
     def servers(self) -> tuple[str, ...]:
-        return self.SERVERS
+        now = time.monotonic()
+        if now - self._servers_checked_at < self.DISCOVERY_TTL_SECONDS:
+            return self._servers_cache
+        with self._servers_lock:
+            now = time.monotonic()
+            if now - self._servers_checked_at < self.DISCOVERY_TTL_SECONDS:
+                return self._servers_cache
+            self._servers_cache = self._discover_servers()
+            self._servers_checked_at = time.monotonic()
+            return self._servers_cache
 
     def _auth(self) -> tuple[str, str]:
         if self.credentials is None:
@@ -71,15 +120,13 @@ class AgentService:
             raise PermissionError("Нет учётных данных оператора.")
         return username, password
 
-    @classmethod
-    def _url(cls, server: str, path: str) -> str:
-        if server not in cls.SERVERS or not path.startswith("/api/v1/camera/"):
+    def _url(self, server: str, path: str) -> str:
+        if server not in self.servers() or not path.startswith("/api/v1/camera/"):
             raise ValueError("Недопустимый сервер или путь агента.")
-        return f"http://{server}:{cls.PORT}{path}"
+        return f"http://{server}:{self.PORT}{path}"
 
-    @classmethod
-    def _validated_camera(cls, camera: AgentCamera):
-        if camera.server not in cls.SERVERS or not cls._SERIAL.fullmatch(camera.serial_number):
+    def _validated_camera(self, camera: AgentCamera):
+        if camera.server not in self.servers() or not self._SERIAL.fullmatch(camera.serial_number):
             raise ValueError("Неизвестный агент или некорректный serial_number.")
 
     @staticmethod
@@ -230,34 +277,54 @@ class AgentService:
                 return self._from_row(server, row)
         return None
 
-    def find_camera(self, serial_number: str) -> AgentCamera:
+    def find_camera(
+        self, serial_number: str,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> AgentCamera:
         serial = str(serial_number or "").strip()
         if not self._SERIAL.fullmatch(serial):
             raise ValueError("Введите корректный serial_number (латиница, цифры, ._-).")
         self._auth()  # Fail before spawning network requests when credentials absent.
+        servers = self.servers()
+        total = len(servers)
+        checked = 0
+        failures = []
+
+        def report_progress(host: str) -> None:
+            nonlocal checked
+            checked += 1
+            if progress is not None:
+                progress(checked, total, host)
+
+        if progress is not None:
+            progress(0, total, "")
         key = serial.casefold()
         with self._cache_lock:
             cached = self._cache.get(key)
         if cached:
             try:
                 found = self._find_on_server(cached, serial)
-                if found:
-                    return found
             except (requests.RequestException, ConnectionError, ValueError):
                 # A stale cache must never block a full inventory search.
                 found = None
+                failures.append(cached)
+            report_progress(cached)
+            if found:
+                return found
             with self._cache_lock:
                 self._cache.pop(key, None)
-        others = [host for host in self.servers() if host != cached]
-        failures = []
+        others = [host for host in servers if host != cached]
         with ThreadPoolExecutor(max_workers=min(8, max(1, len(others)))) as pool:
             tasks = {pool.submit(self._find_on_server, host, serial): host for host in others}
             for future in as_completed(tasks):
+                host = tasks[future]
                 try:
                     found = future.result()
                 except Exception:
-                    failures.append(tasks[future])
+                    failures.append(host)
+                    report_progress(host)
                     continue
+                report_progress(host)
                 if found:
                     self._validated_camera(found)
                     with self._cache_lock:
@@ -267,7 +334,7 @@ class AgentService:
                     return found
         if failures:
             raise ConnectionError(
-                f"Поиск не завершён: {len(failures)} из {len(others)} agent-vcore "
+                f"Поиск не завершён: {len(failures)} из {total} agent-vcore "
                 "не вернули полный список камер. Повторите проверку или проверьте доступность серверов: "
                 + ", ".join(failures[:5]) + ("…" if len(failures) > 5 else "")
             )
