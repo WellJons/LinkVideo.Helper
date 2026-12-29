@@ -43,15 +43,14 @@ class AgentService:
     KNOWN_NUMBERED_SERVERS = tuple(
         f"agent-vcore{index:02d}.video.goodline.info" for index in range(1, 11)
     )
-    EXTRA_SERVERS = (
+    RESERVE_SERVERS = (
         "agent-vcoreA.video.goodline.info",
         "rb-agent-vcore01.video.goodline.info",
-        "rb-agent-test-vcore01.video.goodline.info",
-        "b2o-vcore-agent-test.video.goodline.info",
     )
     # Last-known inventory for a complete DNS outage. Normal searches discover
     # numbered hosts dynamically and are not limited to this fallback list.
-    SERVERS = KNOWN_NUMBERED_SERVERS + EXTRA_SERVERS
+    # Test agents are deliberately excluded from production camera searches.
+    SERVERS = KNOWN_NUMBERED_SERVERS + RESERVE_SERVERS
     IMAGE_ENHANCE_PATH = "/LAPI/V1.0/Channels/0/Image/Enhance"
     VIDEO_STREAMS_PATH = "/LAPI/V1.0/Channels/1/Media/Video/Streams/DetailInfos"
     _SERIAL = re.compile(r"[A-Za-z0-9_.-]{3,96}\Z")
@@ -97,7 +96,7 @@ class AgentService:
             host for host, state in zip(candidates, states)
             if state is True or (state is None and host in previous)
         )
-        return numbered + self.EXTRA_SERVERS
+        return numbered + self.RESERVE_SERVERS
 
     def servers(self) -> tuple[str, ...]:
         now = time.monotonic()

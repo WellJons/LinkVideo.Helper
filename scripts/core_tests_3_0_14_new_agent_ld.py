@@ -31,11 +31,14 @@ def fake_resolver(host, port, *, type):
 service = AgentService(None, creds, resolver=fake_resolver)
 assert service.PORT == 19999
 servers = service.servers()
-assert len(servers) == 14
+assert len(servers) == 12
 assert "agent-vcore08.video.goodline.info" in servers
 assert "agent-vcore10.video.goodline.info" in servers
 assert "agent-vcore11.video.goodline.info" not in servers
 assert "agent-vcoreA.video.goodline.info" in servers
+assert "rb-agent-vcore01.video.goodline.info" in servers
+assert "rb-agent-test-vcore01.video.goodline.info" not in servers
+assert "b2o-vcore-agent-test.video.goodline.info" not in servers
 
 def temporary_dns_failure(host, port, *, type):
     raise socket.gaierror(socket.EAI_AGAIN, "fictional temporary DNS failure")
@@ -167,8 +170,8 @@ with patch("linkvideo_vpn_helper.services.agent_service.requests.get", side_effe
         pass
     else:
         raise AssertionError("Missing camera unexpectedly found")
-assert progress_calls[0] == (0, 14, "")
-assert progress_calls[-1][0:2] == (14, 14)
+assert progress_calls[0] == (0, 12, "")
+assert progress_calls[-1][0:2] == (12, 12)
 assert any(server == "agent-vcore08.video.goodline.info" for _, _, server in progress_calls)
 
 # Parsing a nested camera list and a noncanonical serial key is supported.
@@ -201,8 +204,8 @@ assert len(page.action_buttons) == 3
 assert page.action_combo.isHidden()
 assert page.camera is None and page.actions_card.isHidden()
 page._busy = True
-page._on_progress(8, 14, "agent-vcore08.video.goodline.info")
-assert "8 из 14" in page.status.detail.text()
+page._on_progress(8, 12, "agent-vcore08.video.goodline.info")
+assert "8 из 12" in page.status.detail.text()
 assert "agent-vcore08" in page.status.detail.text()
 page._busy = False
 page._on_ready(page._generation, "found", camera)
