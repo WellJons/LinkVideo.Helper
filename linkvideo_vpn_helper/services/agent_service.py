@@ -43,14 +43,14 @@ class AgentService:
     KNOWN_NUMBERED_SERVERS = tuple(
         f"agent-vcore{index:02d}.video.goodline.info" for index in range(1, 11)
     )
-    RESERVE_SERVERS = (
+    KNOWN_RESERVE_SERVERS = (
         "agent-vcoreA.video.goodline.info",
         "rb-agent-vcore01.video.goodline.info",
     )
     # Last-known inventory for a complete DNS outage. Normal searches discover
-    # numbered hosts dynamically and are not limited to this fallback list.
-    # Test agents are deliberately excluded from production camera searches.
-    SERVERS = KNOWN_NUMBERED_SERVERS + RESERVE_SERVERS
+    # numbered and letter-suffixed hosts, with and without the rb- prefix.
+    # Test agents do not match these candidate patterns and stay excluded.
+    SERVERS = KNOWN_NUMBERED_SERVERS + KNOWN_RESERVE_SERVERS
     IMAGE_ENHANCE_PATH = "/LAPI/V1.0/Channels/0/Image/Enhance"
     VIDEO_STREAMS_PATH = "/LAPI/V1.0/Channels/1/Media/Video/Streams/DetailInfos"
     _SERIAL = re.compile(r"[A-Za-z0-9_.-]{3,96}\Z")
@@ -67,10 +67,13 @@ class AgentService:
         self._servers_checked_at = 0.0
 
     @classmethod
-    def _numbered_candidates(cls) -> tuple[str, ...]:
+    def _server_candidates(cls) -> tuple[str, ...]:
+        suffixes = tuple(f"{index:02d}" for index in range(1, cls.MAX_NUMBERED_SERVER + 1))
+        suffixes += tuple(chr(index) for index in range(ord("A"), ord("Z") + 1))
         return tuple(
-            f"agent-vcore{index:02d}.{cls.DOMAIN}"
-            for index in range(1, cls.MAX_NUMBERED_SERVER + 1)
+            f"{prefix}agent-vcore{suffix}.{cls.DOMAIN}"
+            for prefix in ("", "rb-")
+            for suffix in suffixes
         )
 
     def _resolve_host(self, host: str) -> bool | None:
@@ -86,17 +89,16 @@ class AgentService:
             return None
 
     def _discover_servers(self) -> tuple[str, ...]:
-        candidates = self._numbered_candidates()
-        # DNS discovery is bounded and concurrent; nonexistent numbers never
+        candidates = self._server_candidates()
+        # DNS discovery is bounded and concurrent; nonexistent names never
         # turn into HTTP requests or false per-server search failures.
         with ThreadPoolExecutor(max_workers=8) as pool:
             states = tuple(pool.map(self._resolve_host, candidates))
         previous = set(self._servers_cache)
-        numbered = tuple(
+        return tuple(
             host for host, state in zip(candidates, states)
             if state is True or (state is None and host in previous)
         )
-        return numbered + self.RESERVE_SERVERS
 
     def servers(self) -> tuple[str, ...]:
         now = time.monotonic()

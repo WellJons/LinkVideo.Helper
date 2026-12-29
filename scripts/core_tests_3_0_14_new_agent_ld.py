@@ -18,13 +18,16 @@ from linkvideo_vpn_helper.ui.main_window import MainWindow
 from linkvideo_vpn_helper.ui.nav_icons import navigation_icon
 
 creds = SessionCredentials(username="fictional-operator", password="not-real")
-RESOLVED_NUMBERED = {
+RESOLVED_HOSTS = {
     f"agent-vcore{index:02d}.video.goodline.info" for index in range(1, 11)
+} | {
+    "agent-vcoreA.video.goodline.info",
+    "rb-agent-vcore01.video.goodline.info",
 }
 
 def fake_resolver(host, port, *, type):
     assert port == AgentService.PORT and type == socket.SOCK_STREAM
-    if host in RESOLVED_NUMBERED:
+    if host in RESOLVED_HOSTS:
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
     raise socket.gaierror(socket.EAI_NONAME, "fictional NXDOMAIN")
 
@@ -39,6 +42,23 @@ assert "agent-vcoreA.video.goodline.info" in servers
 assert "rb-agent-vcore01.video.goodline.info" in servers
 assert "rb-agent-test-vcore01.video.goodline.info" not in servers
 assert "b2o-vcore-agent-test.video.goodline.info" not in servers
+
+# Future numbered, rb-prefixed and letter-suffixed reserves need no code edit.
+FUTURE_HOSTS = {
+    "agent-vcore11.video.goodline.info",
+    "agent-vcoreB.video.goodline.info",
+    "rb-agent-vcore02.video.goodline.info",
+    "rb-agent-vcoreA.video.goodline.info",
+}
+def future_resolver(host, port, *, type):
+    if host in FUTURE_HOSTS:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+    return fake_resolver(host, port, type=type)
+
+future_servers = AgentService(None, creds, resolver=future_resolver).servers()
+assert len(future_servers) == 16
+assert FUTURE_HOSTS <= set(future_servers)
+assert all("test" not in host for host in AgentService._server_candidates())
 
 def temporary_dns_failure(host, port, *, type):
     raise socket.gaierror(socket.EAI_AGAIN, "fictional temporary DNS failure")
