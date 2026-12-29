@@ -22,6 +22,7 @@ from linkvideo_vpn_helper.ui.dialogs import ConfirmDialog
 class NewAgentPage(QWidget):
     operationReady = Signal(int, str, object)
     cameraPreviewReady = Signal(int, str, object)
+    progressReady = Signal(int, int, str)
     ACTIONS = (
         ("Выберите действие", ""),
         ("Настроить дату, время и NTP", "time"),
@@ -50,6 +51,7 @@ class NewAgentPage(QWidget):
             self.work_account.b2oChanged.connect(self._on_work_b2o_connected)
         self.operationReady.connect(self._on_ready)
         self.cameraPreviewReady.connect(self._on_preview_ready)
+        self.progressReady.connect(self._on_progress)
         self._build()
 
     def _build(self):
@@ -564,6 +566,19 @@ class NewAgentPage(QWidget):
     def _spawn(self, task):
         threading.Thread(target=task, name="new-agent-camera-operation", daemon=True).start()
 
+    def _on_progress(self, checked: int, total: int, server: str):
+        if not self._busy or self.camera is not None:
+            return
+        percent = min(95, int(checked * 100 / total)) if total else 0
+        if checked == 0:
+            detail = f"Обнаружено серверов: {total}. Начинаю проверку…"
+        elif checked >= total:
+            detail = f"Проверены все {total} серверов · формирую результат"
+        else:
+            detail = f"Проверено {checked} из {total} · {server}"
+        self.status.busy_inline("Поиск камеры", detail, percent)
+        self.side_result_hint.setText(detail)
+
     def _find(self):
         serial = self.serial.text().strip()
         if self._busy:
@@ -590,11 +605,16 @@ class NewAgentPage(QWidget):
         self.result_empty.show()
         self.result_symbol.setText("…")
         self.side_result_title.setText("Поиск камеры")
-        self.side_result_hint.setText("Запрашиваю список камер на agent-vcore")
-        self._set_busy(True, "Поиск камеры", "Проверяю список agent-vcore.")
+        self.side_result_hint.setText("Определяю доступные серверы agent-vcore")
+        self._set_busy(True, "Поиск камеры", "Определяю доступные серверы agent-vcore…")
         def work():
             try:
-                payload = self.service.find_camera(serial)
+                payload = self.service.find_camera(
+                    serial,
+                    progress=lambda checked, total, server: self.progressReady.emit(
+                        checked, total, server
+                    ),
+                )
                 self.operationReady.emit(request_id, "found", payload)
             except Exception as exc:
                 label = "Камера не найдена" if isinstance(exc, LookupError) else "Поиск не завершён"
