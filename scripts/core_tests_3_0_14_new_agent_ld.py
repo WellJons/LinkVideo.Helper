@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import time
 from unittest.mock import patch
 
@@ -17,9 +18,30 @@ from linkvideo_vpn_helper.ui.main_window import MainWindow
 from linkvideo_vpn_helper.ui.nav_icons import navigation_icon
 
 creds = SessionCredentials(username="fictional-operator", password="not-real")
-service = AgentService(None, creds)
+RESOLVED_NUMBERED = {
+    f"agent-vcore{index:02d}.video.goodline.info" for index in range(1, 11)
+}
+
+def fake_resolver(host, port, *, type):
+    assert port == AgentService.PORT and type == socket.SOCK_STREAM
+    if host in RESOLVED_NUMBERED:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+    raise socket.gaierror(socket.EAI_NONAME, "fictional NXDOMAIN")
+
+service = AgentService(None, creds, resolver=fake_resolver)
 assert service.PORT == 19999
-assert len(service.servers()) == 10
+servers = service.servers()
+assert len(servers) == 14
+assert "agent-vcore08.video.goodline.info" in servers
+assert "agent-vcore10.video.goodline.info" in servers
+assert "agent-vcore11.video.goodline.info" not in servers
+assert "agent-vcoreA.video.goodline.info" in servers
+
+def temporary_dns_failure(host, port, *, type):
+    raise socket.gaierror(socket.EAI_AGAIN, "fictional temporary DNS failure")
+
+fallback = AgentService(None, creds, resolver=temporary_dns_failure)
+assert fallback.servers() == AgentService.SERVERS
 assert MainWindow.NAV_ITEMS.index(next(x for x in MainWindow.NAV_ITEMS if x[0] == "new_agent")) == (
     MainWindow.NAV_ITEMS.index(next(x for x in MainWindow.NAV_ITEMS if x[0] == "tariffs")) + 1
 )
@@ -126,10 +148,28 @@ def paginated_get(url, **kwargs):
     return FakeResponse({"items": [{"serial_number": late_serial, "vendor": "LD"}], "total": 2})
 
 with patch("linkvideo_vpn_helper.services.agent_service.requests.get", side_effect=paginated_get):
-    paged = AgentService(None, creds)
+    paged = AgentService(None, creds, resolver=fake_resolver)
     found_late = paged.find_camera(late_serial)
     assert found_late.serial_number == late_serial and found_late.server == host
     assert any(params == {"offset": 1, "limit": 1} for _, params in paging_calls)
+
+# Progress mirrors the main multi-server search and includes discovered 08.
+progress_calls = []
+with patch("linkvideo_vpn_helper.services.agent_service.requests.get", side_effect=fake_get):
+    try:
+        AgentService(None, creds, resolver=fake_resolver).find_camera(
+            "210235UFHK3251004040",
+            progress=lambda checked, total, server: progress_calls.append(
+                (checked, total, server)
+            ),
+        )
+    except LookupError:
+        pass
+    else:
+        raise AssertionError("Missing camera unexpectedly found")
+assert progress_calls[0] == (0, 14, "")
+assert progress_calls[-1][0:2] == (14, 14)
+assert any(server == "agent-vcore08.video.goodline.info" for _, _, server in progress_calls)
 
 # Parsing a nested camera list and a noncanonical serial key is supported.
 assert AgentService._camera_rows({"data": {"cameras": [{"serialNumber": late_serial}]}}) == [
@@ -144,7 +184,7 @@ def incomplete_get(url, **kwargs):
 
 with patch("linkvideo_vpn_helper.services.agent_service.requests.get", side_effect=incomplete_get):
     try:
-        AgentService(None, creds).find_camera("210235UFHK3251009999")
+        AgentService(None, creds, resolver=fake_resolver).find_camera("210235UFHK3251009999")
     except ConnectionError as exc:
         assert "Поиск не завершён" in str(exc)
         assert host in str(exc)
@@ -160,6 +200,11 @@ assert page.findChild(QComboBox, "NewAgentAction") is not None
 assert len(page.action_buttons) == 3
 assert page.action_combo.isHidden()
 assert page.camera is None and page.actions_card.isHidden()
+page._busy = True
+page._on_progress(8, 14, "agent-vcore08.video.goodline.info")
+assert "8 из 14" in page.status.detail.text()
+assert "agent-vcore08" in page.status.detail.text()
+page._busy = False
 page._on_ready(page._generation, "found", camera)
 assert page.camera is camera
 assert page.camera_card.isHidden() is False

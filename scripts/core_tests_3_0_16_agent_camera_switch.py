@@ -10,7 +10,10 @@ from linkvideo_vpn_helper.services.agent_service import AgentCamera, AgentServic
 class FakeAgent:
     def __init__(self):
         self.queries = []
-    def find_camera(self, serial):
+    def find_camera(self, serial, progress=None):
+        if progress is not None:
+            progress(0, 1, "")
+            progress(1, 1, "agent-vcore01.video.goodline.info")
         return AgentCamera(serial_number=serial, server="agent-vcore01.video.goodline.info")
     def get_video_streams(self, camera):
         self.queries.append(camera.serial_number)

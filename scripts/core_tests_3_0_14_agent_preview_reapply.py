@@ -85,7 +85,10 @@ for invalid in ("", "../password", "x" * 120):
 
 app = QApplication.instance() or QApplication([])
 creds = SessionCredentials(username="fake", password="fake")
-service = AgentService(None, creds)
+service = AgentService(
+    None, creds,
+    resolver=lambda *args, **kwargs: [("fictional-dns-result",)],
+)
 page = NewAgentPage(None, creds, service=service)
 camera = AgentCamera(SERIAL, service.servers()[0])
 page._on_ready(page._generation, "found", camera)
